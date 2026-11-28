@@ -1,5 +1,6 @@
 import 'dotenv/config'
 import http from 'node:http'
+import { rm } from 'node:fs/promises'
 import makeWASocket, {
     DisconnectReason,
     useMultiFileAuthState
@@ -10,6 +11,8 @@ const authDirectory = process.env.AUTH_DIRECTORY || 'auth_info_baileys'
 const botName = process.env.BOT_NAME || 'WhatsApp Bot'
 const phoneNumber = (process.env.WA_PHONE_NUMBER || process.env.PAIRING_PHONE_NUMBER || '').replace(/\D/g, '')
 const respondToGroups = (process.env.RESPOND_TO_GROUPS || 'false').toLowerCase() === 'true'
+
+let pairingCodeRequested = false
 
 const fallbackReplies = [
     'Hello! How can I help you today? 👋',
@@ -66,6 +69,16 @@ server.listen(port, '0.0.0.0', () => {
     console.log(`${botName} is listening on port ${port}`)
 })
 
+async function clearInvalidSession() {
+    try {
+        await rm(authDirectory, { recursive: true, force: true })
+        pairingCodeRequested = false
+        console.log(`Cleared invalid session data from ${authDirectory}.`)
+    } catch (error) {
+        console.error('Could not clear invalid session data:', error.message || error)
+    }
+}
+
 async function connectToWhatsApp() {
     const { state, saveCreds } = await useMultiFileAuthState(authDirectory)
 
@@ -74,7 +87,9 @@ async function connectToWhatsApp() {
     if (!state.creds.registered) {
         if (!phoneNumber) {
             console.error('Set WA_PHONE_NUMBER to the WhatsApp number, including country code, for example: 2348012345678')
-        } else {
+        } else if (!pairingCodeRequested) {
+            pairingCodeRequested = true
+
             setTimeout(async () => {
                 try {
                     const pairingCode = await sock.requestPairingCode(phoneNumber)
@@ -83,6 +98,7 @@ async function connectToWhatsApp() {
                     console.log('Open WhatsApp → Linked Devices → Link with phone number')
                     console.log('====================================')
                 } catch (error) {
+                    pairingCodeRequested = false
                     console.error('Could not generate a pairing code:', error.message || error)
                 }
             }, 3000)
@@ -98,16 +114,23 @@ async function connectToWhatsApp() {
 
             console.log(
                 'Connection closed.',
+                'Status:', statusCode,
                 'Reason:', lastDisconnect?.error?.message || lastDisconnect?.error,
                 'Reconnecting:', shouldReconnect
             )
 
-            if (shouldReconnect) {
+            if (statusCode === 401) {
+                console.log('The stored session is invalid. Clearing it before pairing again.')
+                clearInvalidSession().finally(() => {
+                    setTimeout(connectToWhatsApp, 3000)
+                })
+            } else if (shouldReconnect) {
                 setTimeout(connectToWhatsApp, 3000)
             } else {
-                console.log('The session was logged out. Delete the auth folder and reconnect using a new pairing code.')
+                console.log('WhatsApp explicitly logged out. Set up pairing again after the auth session is cleared.')
             }
         } else if (connection === 'open') {
+            pairingCodeRequested = false
             console.log(`${botName} is connected to WhatsApp.`)
         }
     })
