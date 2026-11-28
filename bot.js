@@ -4,11 +4,11 @@ import makeWASocket, {
     DisconnectReason,
     useMultiFileAuthState
 } from '@whiskeysockets/baileys'
-import qrcode from 'qrcode-terminal'
 
 const port = Number(process.env.PORT || 3000)
 const authDirectory = process.env.AUTH_DIRECTORY || 'auth_info_baileys'
 const botName = process.env.BOT_NAME || 'WhatsApp Bot'
+const phoneNumber = (process.env.WA_PHONE_NUMBER || process.env.PAIRING_PHONE_NUMBER || '').replace(/\D/g, '')
 const respondToGroups = (process.env.RESPOND_TO_GROUPS || 'false').toLowerCase() === 'true'
 
 const fallbackReplies = [
@@ -71,13 +71,26 @@ async function connectToWhatsApp() {
 
     const sock = makeWASocket({ auth: state })
 
-    sock.ev.on('connection.update', (update) => {
-        const { connection, lastDisconnect, qr } = update
-
-        if (qr) {
-            console.log('Scan this QR code to link WhatsApp:')
-            qrcode.generate(qr, { small: true })
+    if (!state.creds.registered) {
+        if (!phoneNumber) {
+            console.error('Set WA_PHONE_NUMBER to the WhatsApp number, including country code, for example: 2348012345678')
+        } else {
+            setTimeout(async () => {
+                try {
+                    const pairingCode = await sock.requestPairingCode(phoneNumber)
+                    console.log('====================================')
+                    console.log(`WhatsApp pairing code: ${pairingCode}`)
+                    console.log('Open WhatsApp → Linked Devices → Link with phone number')
+                    console.log('====================================')
+                } catch (error) {
+                    console.error('Could not generate a pairing code:', error.message || error)
+                }
+            }, 3000)
         }
+    }
+
+    sock.ev.on('connection.update', (update) => {
+        const { connection, lastDisconnect } = update
 
         if (connection === 'close') {
             const statusCode = lastDisconnect?.error?.output?.statusCode
@@ -92,7 +105,7 @@ async function connectToWhatsApp() {
             if (shouldReconnect) {
                 setTimeout(connectToWhatsApp, 3000)
             } else {
-                console.log('The session was logged out. Delete the auth folder and rescan the QR code.')
+                console.log('The session was logged out. Delete the auth folder and reconnect using a new pairing code.')
             }
         } else if (connection === 'open') {
             console.log(`${botName} is connected to WhatsApp.`)
