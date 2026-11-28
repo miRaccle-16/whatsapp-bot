@@ -1,5 +1,6 @@
 import 'dotenv/config'
 import http from 'node:http'
+import { randomBytes } from 'node:crypto'
 import { rm } from 'node:fs/promises'
 import makeWASocket, {
     DisconnectReason,
@@ -11,6 +12,19 @@ const authDirectory = process.env.AUTH_DIRECTORY || 'auth_info_baileys'
 const botName = process.env.BOT_NAME || 'WhatsApp Bot'
 const phoneNumber = (process.env.WA_PHONE_NUMBER || process.env.PAIRING_PHONE_NUMBER || '').replace(/\D/g, '')
 const respondToGroups = (process.env.RESPOND_TO_GROUPS || 'false').toLowerCase() === 'true'
+
+const crockfordAlphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+
+function generatePairingCode() {
+    let code = ''
+    for (let index = 0; index < 8; index += 1) {
+        code += crockfordAlphabet[randomBytes(1)[0] % crockfordAlphabet.length]
+    }
+    return code
+}
+
+const configuredPairingCode = (process.env.PAIRING_CODE || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase()
+const pairingCode = configuredPairingCode || generatePairingCode()
 
 let pairingCodeRequested = false
 
@@ -87,21 +101,24 @@ async function connectToWhatsApp() {
     if (!state.creds.registered) {
         if (!phoneNumber) {
             console.error('Set WA_PHONE_NUMBER to the WhatsApp number, including country code, for example: 2348012345678')
+        } else if (pairingCode.length !== 8) {
+            console.error('PAIRING_CODE must contain exactly 8 alphanumeric characters.')
         } else if (!pairingCodeRequested) {
             pairingCodeRequested = true
 
             setTimeout(async () => {
                 try {
-                    const pairingCode = await sock.requestPairingCode(phoneNumber)
+                    const returnedCode = await sock.requestPairingCode(phoneNumber, pairingCode)
                     console.log('====================================')
-                    console.log(`WhatsApp pairing code: ${pairingCode}`)
-                    console.log('Open WhatsApp → Linked Devices → Link with phone number')
+                    console.log(`WhatsApp pairing code: ${returnedCode}`)
+                    console.log('Enter it immediately in WhatsApp → Linked Devices → Link with phone number')
+                    console.log('Do not copy a pairing code from an earlier Render log.')
                     console.log('====================================')
                 } catch (error) {
                     pairingCodeRequested = false
                     console.error('Could not generate a pairing code:', error.message || error)
                 }
-            }, 3000)
+            }, 5000)
         }
     }
 
